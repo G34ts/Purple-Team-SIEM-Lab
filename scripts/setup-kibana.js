@@ -28,15 +28,226 @@ async function waitForKibana(maxWaitSec = 180) {
   throw new Error('Timed out waiting for Kibana at ' + KIBANA);
 }
 
+async function ensureIngestPipelines() {
+  const wazuhPipeline = {
+    description: 'Purple Team Lab — Normalize Wazuh Manager alerts into clean, Nexus-style SIEM fields',
+    processors: [
+      {
+        remove: {
+          field: ['log', 'input', 'ecs', 'host', 'full_log'],
+          ignore_missing: true,
+        },
+      },
+      {
+        script: {
+          lang: 'painless',
+          source: `
+            def rule = ctx.rule instanceof Map ? ctx.rule : [:];
+            def data = ctx.data instanceof Map ? ctx.data : [:];
+            int lvl = 0;
+            if (rule.level != null) {
+              try { lvl = Integer.parseInt(rule.level.toString()); } catch (Exception e) { lvl = 0; }
+            }
+            String sev = lvl >= 12 ? 'CRITICAL' : (lvl >= 9 ? 'HIGH' : (lvl >= 6 ? 'MEDIUM' : (lvl >= 3 ? 'LOW' : 'INFO')));
+
+            String rid = rule.id != null ? rule.id.toString() : '';
+            String cat = 'Wazuh Host / Agent';
+            if (rid == '100102') cat = 'SQL Injection';
+            else if (rid == '100103') cat = 'Path Traversal / Sensitive File';
+            else if (rid == '100104') cat = 'XSS / Script Injection';
+            else if (rid == '100105' || rid == '100106') cat = 'Auth Brute Force';
+            else if (rid == '100107' || rid == '100108') cat = 'BOLA / Access Control';
+            else if (rid == '100109' || rid == '100110') cat = 'Recon / 404 Scan';
+            else if (rid == '100111') cat = 'HTTP 500 Server Fault';
+            else if (rid == '100112') cat = 'Template / Command / Prototype';
+            else if (rid == '100113') cat = 'Upload / Parser Probe';
+            else if (rid == '100114') cat = 'SSRF / Open Redirect';
+            else if (rid == '100115') cat = 'NoSQL Injection';
+            else if (rid == '100116') cat = 'Sensitive Admin / Debug Route';
+            else if (rid == '100117') cat = 'Scanner Fingerprint';
+            else if (rid == '100101') cat = 'Gateway HTTP Event';
+
+            String mitreId = '-';
+            if (rule.mitre instanceof Map && rule.mitre.id != null) {
+              if (rule.mitre.id instanceof List && rule.mitre.id.size() > 0) {
+                mitreId = String.join(', ', rule.mitre.id);
+              } else {
+                mitreId = rule.mitre.id.toString();
+              }
+            }
+
+            String method = data.http_method != null ? data.http_method.toString() : '';
+            String path = data.http_path != null ? data.http_path.toString() : '';
+            String uri = data.request_uri != null ? data.request_uri.toString() : path;
+            String statusStr = data.http_status != null ? data.http_status.toString() : '';
+            String srcIp = data.src_ip != null ? data.src_ip.toString() : (ctx.agent instanceof Map && ctx.agent.ip != null ? ctx.agent.ip.toString() : 'local');
+            String ua = data.user_agent != null ? data.user_agent.toString() : '';
+            String uaLow = ua.toLowerCase();
+
+            String tool = 'System / Internal';
+            if (uaLow.contains('purplelab-telemetry-verifier')) tool = 'Pipeline Verifier';
+            else if (uaLow.contains('nuclei')) tool = 'Nuclei';
+            else if (uaLow.contains('ffuf')) tool = 'ffuf';
+            else if (uaLow.contains('sqlmap')) tool = 'SQLMap';
+            else if (uaLow.contains('dalfox')) tool = 'Dalfox';
+            else if (uaLow.contains('httpx')) tool = 'httpx';
+            else if (uaLow.contains('artex')) tool = 'ARTEX';
+            else if (uaLow.contains('nexus')) tool = 'Nexus-Bounty';
+            else if (uaLow.contains('curl')) tool = 'curl';
+            else if (uaLow.contains('python')) tool = 'Python HTTP';
+            else if (uaLow.contains('node') || uaLow.contains('undici')) tool = 'Node.js';
+            else if (uaLow.contains('edg/')) tool = 'Browser (Edge)';
+            else if (uaLow.contains('chrome/')) tool = 'Browser (Chrome)';
+            else if (uaLow.contains('firefox/')) tool = 'Browser (Firefox)';
+            else if (ua.length() > 0) tool = 'HTTP Client';
+
+            String summary;
+            if (method.length() > 0 && path.length() > 0) {
+              String tag = mitreId != '-' ? (sev + ' | ' + mitreId) : sev;
+              summary = '[' + tag + '] ' + cat + ' — ' + method + ' ' + path + (statusStr.length() > 0 ? ' (' + statusStr + ')' : '');
+            } else {
+              String desc = rule.description != null ? rule.description.toString() : 'Wazuh event';
+              summary = '[' + sev + '] ' + desc;
+            }
+
+            ctx.event = ['severity': sev, 'level': lvl, 'summary': summary];
+            ctx.threat = ['category': cat, 'mitre_id': mitreId, 'rule_id': rid];
+            ctx.source = ['ip': srcIp];
+            ctx.client = ['tool': tool];
+            if (method.length() > 0) {
+              int stNum = 0;
+              try { stNum = Integer.parseInt(statusStr); } catch (Exception e) { stNum = 0; }
+              ctx.http = [
+                'method': method,
+                'status': stNum,
+                'endpoint': path,
+                'target': uri,
+                'summary': method + ' ' + path + ' -> ' + statusStr
+              ];
+            }
+          `,
+        },
+      },
+    ],
+  };
+
+  const gatewayPipeline = {
+    description: 'Purple Team Lab — Normalize Nginx JSON Gateway logs into smooth, scannable HTTP entries',
+    processors: [
+      {
+        remove: {
+          field: ['log', 'input', 'ecs', 'host', 'agent'],
+          ignore_missing: true,
+        },
+      },
+      {
+        script: {
+          lang: 'painless',
+          source: `
+            int st = 0;
+            if (ctx.http_status != null) {
+              try { st = Integer.parseInt(ctx.http_status.toString()); } catch (Exception e) { st = 0; }
+            }
+            String stClass = st >= 500 ? '5xx Server Error' : (st >= 400 ? '4xx Client Error' : (st >= 300 ? '3xx Redirect' : (st >= 200 ? '2xx OK' : 'Other')));
+
+            int latMs = 0;
+            if (ctx.request_time != null) {
+              try { latMs = (int) Math.round(Double.parseDouble(ctx.request_time.toString()) * 1000.0); } catch (Exception e) { latMs = 0; }
+            }
+
+            String method = ctx.http_method != null ? ctx.http_method.toString() : 'GET';
+            String path = ctx.http_path != null ? ctx.http_path.toString() : '/';
+            String pLow = path.toLowerCase();
+
+            String grp = 'Frontend / SPA';
+            if (pLow.startsWith('/rest/user/')) grp = 'Auth / Account';
+            else if (pLow.startsWith('/rest/admin') || pLow.startsWith('/administration')) grp = 'Admin';
+            else if (pLow.startsWith('/rest/basket') || pLow.startsWith('/api/basket')) grp = 'Basket / BOLA';
+            else if (pLow.startsWith('/rest/products') || pLow.startsWith('/api/products')) grp = 'Products / Search';
+            else if (pLow.startsWith('/ftp') || pLow.startsWith('/encryptionkeys') || pLow.startsWith('/support/logs')) grp = 'Files / Sensitive';
+            else if (pLow.startsWith('/file-upload') || pLow.startsWith('/profile/image')) grp = 'Uploads / Profile';
+            else if (pLow.startsWith('/redirect')) grp = 'Redirects';
+            else if (pLow.startsWith('/api/users') || pLow.startsWith('/api/security') || pLow.startsWith('/api/cards')) grp = 'Users / Sensitive API';
+            else if (pLow.startsWith('/metrics') || pLow.startsWith('/api-docs') || pLow.startsWith('/swagger')) grp = 'Metrics / Docs';
+            else if (pLow.startsWith('/socket.io') || pLow.startsWith('/assets/')) grp = 'Assets / Socket';
+            else if (pLow.startsWith('/api/') || pLow.startsWith('/rest/') || pLow.startsWith('/b2b/')) grp = 'API / REST';
+
+            String ua = ctx.user_agent != null ? ctx.user_agent.toString() : '';
+            String uaLow = ua.toLowerCase();
+            String tool = 'HTTP Client';
+            if (uaLow.contains('purplelab-telemetry-verifier')) tool = 'Pipeline Verifier';
+            else if (uaLow.contains('nuclei')) tool = 'Nuclei';
+            else if (uaLow.contains('ffuf')) tool = 'ffuf';
+            else if (uaLow.contains('sqlmap')) tool = 'SQLMap';
+            else if (uaLow.contains('dalfox')) tool = 'Dalfox';
+            else if (uaLow.contains('httpx')) tool = 'httpx';
+            else if (uaLow.contains('artex')) tool = 'ARTEX';
+            else if (uaLow.contains('nexus')) tool = 'Nexus-Bounty';
+            else if (uaLow.contains('curl')) tool = 'curl';
+            else if (uaLow.contains('python')) tool = 'Python HTTP';
+            else if (uaLow.contains('node') || uaLow.contains('undici')) tool = 'Node.js';
+            else if (uaLow.contains('edg/')) tool = 'Browser (Edge)';
+            else if (uaLow.contains('chrome/')) tool = 'Browser (Chrome)';
+            else if (uaLow.contains('firefox/')) tool = 'Browser (Firefox)';
+
+            ctx.http = [
+              'status_class': stClass,
+              'latency_ms': latMs,
+              'summary': method + ' ' + path + ' -> ' + st + ' (' + latMs + 'ms)'
+            ];
+            ctx.url = ['endpoint_group': grp];
+            ctx.client = ['tool': tool];
+          `,
+        },
+      },
+    ],
+  };
+
+  const r1 = await fetch(`${ES}/_ingest/pipeline/purple-lab-wazuh-parser`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(wazuhPipeline),
+  });
+  console.log('[setup-kibana] ES ingest pipeline purple-lab-wazuh-parser:', r1.status);
+  if (!r1.ok) console.warn(await r1.text());
+
+  const r2 = await fetch(`${ES}/_ingest/pipeline/purple-lab-gateway-parser`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(gatewayPipeline),
+  });
+  console.log('[setup-kibana] ES ingest pipeline purple-lab-gateway-parser:', r2.status);
+  if (!r2.ok) console.warn(await r2.text());
+}
+
 async function ensureIndexTemplate() {
+  await ensureIngestPipelines();
+
   const body = {
     index_patterns: ['wazuh-alerts-*'],
     priority: 200,
     template: {
-      settings: { number_of_shards: 1, number_of_replicas: 0 },
+      settings: {
+        number_of_shards: 1,
+        number_of_replicas: 0,
+        default_pipeline: 'purple-lab-wazuh-parser',
+      },
       mappings: {
         properties: {
           '@timestamp': { type: 'date' },
+          'event.severity': { type: 'keyword' },
+          'event.level': { type: 'integer' },
+          'event.summary': { type: 'text', fields: { keyword: { type: 'keyword', ignore_above: 256 } } },
+          'threat.category': { type: 'keyword' },
+          'threat.mitre_id': { type: 'keyword' },
+          'threat.rule_id': { type: 'keyword' },
+          'source.ip': { type: 'keyword' },
+          'client.tool': { type: 'keyword' },
+          'http.method': { type: 'keyword' },
+          'http.status': { type: 'integer' },
+          'http.endpoint': { type: 'keyword' },
+          'http.target': { type: 'keyword' },
+          'http.summary': { type: 'keyword' },
           'rule.id': { type: 'keyword' },
           'rule.level': { type: 'integer' },
           'rule.description': { type: 'text', fields: { keyword: { type: 'keyword', ignore_above: 256 } } },
@@ -66,10 +277,19 @@ async function ensureIndexTemplate() {
     index_patterns: ['gateway-http-*'],
     priority: 200,
     template: {
-      settings: { number_of_shards: 1, number_of_replicas: 0 },
+      settings: {
+        number_of_shards: 1,
+        number_of_replicas: 0,
+        default_pipeline: 'purple-lab-gateway-parser',
+      },
       mappings: {
         properties: {
           '@timestamp': { type: 'date' },
+          'http.status_class': { type: 'keyword' },
+          'http.latency_ms': { type: 'integer' },
+          'http.summary': { type: 'keyword' },
+          'url.endpoint_group': { type: 'keyword' },
+          'client.tool': { type: 'keyword' },
           log_source: { type: 'keyword' },
           target_app: { type: 'keyword' },
           src_ip: { type: 'keyword' },
@@ -92,12 +312,37 @@ async function ensureIndexTemplate() {
   });
   console.log('[setup-kibana] ES index template gateway-http-*:', r2.status);
 
-  // Ensure any already-created single-node lab indices use 0 replicas so cluster health stays green
-  await fetch(`${ES}/wazuh-alerts-*,gateway-http-*/_settings`, {
+  // Attach default pipelines & 0 replicas to any already-created indices today
+  await fetch(`${ES}/wazuh-alerts-*/_settings`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ index: { number_of_replicas: 0 } }),
+    body: JSON.stringify({ index: { number_of_replicas: 0, default_pipeline: 'purple-lab-wazuh-parser' } }),
   }).catch(() => {});
+  await fetch(`${ES}/gateway-http-*/_settings`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ index: { number_of_replicas: 0, default_pipeline: 'purple-lab-gateway-parser' } }),
+  }).catch(() => {});
+
+  // Backfill already-indexed docs so existing rows immediately render in the clean parsed layout
+  const u1 = await fetch(`${ES}/wazuh-alerts-*/_update_by_query?pipeline=purple-lab-wazuh-parser&conflicts=proceed&refresh=true`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query: { bool: { must_not: { exists: { field: 'event.summary' } } } } }),
+  }).catch(() => null);
+  if (u1 && u1.ok) {
+    const d1 = await u1.json();
+    console.log('[setup-kibana] Backfilled parsed fields on wazuh-alerts-*:', d1.updated || 0);
+  }
+  const u2 = await fetch(`${ES}/gateway-http-*/_update_by_query?pipeline=purple-lab-gateway-parser&conflicts=proceed&refresh=true`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query: { bool: { must_not: { exists: { field: 'http.summary' } } } } }),
+  }).catch(() => null);
+  if (u2 && u2.ok) {
+    const d2 = await u2.json();
+    console.log('[setup-kibana] Backfilled parsed fields on gateway-http-*:', d2.updated || 0);
+  }
 }
 
 async function upsertDataView(id, title, name) {
@@ -457,17 +702,17 @@ async function main() {
   // 1. Configure Observability Default Log Source (feeds Observability -> Logs & Observability -> Alerts)
   await upsertSavedObject('infrastructure-ui-source', 'default', {
     name: 'default',
-    description: 'Purple Team SIEM Lab (Wazuh Manager Alerts + Gateway HTTP Telemetry)',
+    description: 'Purple Team SIEM Lab (Parsed Wazuh MITRE Alerts + Gateway HTTP Telemetry)',
     logIndices: { type: 'index_name', indexName: 'wazuh-alerts-*,gateway-http-*' },
     metricAlias: '.monitoring-*',
     logColumns: [
       { timestampColumn: { id: 'col-ts' } },
-      { fieldColumn: { id: 'col-level', field: 'rule.level' } },
-      { fieldColumn: { id: 'col-rule-id', field: 'rule.id' } },
-      { fieldColumn: { id: 'col-mitre', field: 'rule.mitre.id' } },
-      { fieldColumn: { id: 'col-src', field: 'data.src_ip' } },
-      { fieldColumn: { id: 'col-uri', field: 'data.request_uri' } },
-      { messageColumn: { id: 'col-msg' } },
+      { fieldColumn: { id: 'col-sev', field: 'event.severity' } },
+      { fieldColumn: { id: 'col-cat', field: 'threat.category' } },
+      { fieldColumn: { id: 'col-mitre', field: 'threat.mitre_id' } },
+      { fieldColumn: { id: 'col-tool', field: 'client.tool' } },
+      { fieldColumn: { id: 'col-summary', field: 'event.summary' } },
+      { fieldColumn: { id: 'col-http', field: 'http.summary' } },
     ],
   });
 
@@ -520,9 +765,9 @@ async function main() {
     'search',
     'purple-lab-mitre-alerts',
     {
-      title: 'Purple Lab — Wazuh MITRE Alerts (Level >= 6)',
-      description: 'Live Wazuh Manager alerts from OWASP Juice Shop Gateway with MITRE ATT&CK tags',
-      columns: ['rule.level', 'rule.id', 'rule.mitre.id', 'rule.description', 'agent.name', 'data.src_ip', 'data.http_method', 'data.request_uri', 'data.http_status'],
+      title: 'Purple Lab — Wazuh MITRE Alerts (Parsed Feed)',
+      description: 'Parsed, Nexus-style Wazuh Manager alerts with severity, category, MITRE ID, summary, and client tool',
+      columns: ['event.severity', 'threat.category', 'threat.mitre_id', 'event.summary', 'client.tool', 'source.ip'],
       sort: [['@timestamp', 'desc']],
       kibanaSavedObjectMeta: {
         searchSourceJSON: JSON.stringify({
@@ -539,9 +784,9 @@ async function main() {
     'search',
     'purple-lab-http-stream',
     {
-      title: 'Purple Lab — Raw Gateway HTTP Telemetry',
-      description: 'Structured JSON access logs from Nginx gateway in front of OWASP Juice Shop',
-      columns: ['http_method', 'http_status', 'http_path', 'request_uri', 'src_ip', 'user_agent', 'request_time'],
+      title: 'Purple Lab — Gateway HTTP Telemetry (Parsed Feed)',
+      description: 'Clean parsed Nginx gateway stream grouped by endpoint class, HTTP status, latency, and client tool',
+      columns: ['http.status_class', 'url.endpoint_group', 'http.summary', 'client.tool', 'src_ip'],
       sort: [['@timestamp', 'desc']],
       kibanaSavedObjectMeta: {
         searchSourceJSON: JSON.stringify({
