@@ -122,4 +122,76 @@
     <group>application_error,anomaly,</group>
   </rule>
 
+  <!-- 8. Server-side template, command, or prototype-pollution syntax anomaly -->
+  <rule id="100112" level="10">
+    <if_sid>100101</if_sid>
+    <field name="request_uri" type="pcre2">(?i)(%7b%7b|\{\{|#\{|__proto__|constructor\.prototype|process\.mainmodule|%3bcat|%7cid|\$\()</field>
+    <description>Purple Lab: Suspicious template/command/prototype syntax anomaly ($(request_uri)) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1059</id>
+    </mitre>
+    <group>attack,injection,rce_indicator,</group>
+  </rule>
+
+  <!-- 9. Sensitive file-upload or XML/B2B parser endpoint submission -->
+  <rule id="100113" level="8">
+    <if_sid>100101</if_sid>
+    <field name="http_method">^POST$</field>
+    <field name="http_path" type="pcre2">(?i)^/(file-upload|profile/image/file|b2b/v2/orders|api/Complaints)</field>
+    <description>Purple Lab: Monitored upload or parser submission on $(http_path) (HTTP $(http_status)) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1505.003</id>
+    </mitre>
+    <group>attack,upload_monitor,parser_monitor,</group>
+  </rule>
+
+  <!-- 10. Open-redirect or SSRF target-URL parameter telemetry -->
+  <rule id="100114" level="9">
+    <if_sid>100101</if_sid>
+    <field name="request_uri" type="pcre2">(?i)(^/redirect\?to=|^/profile/image/url|169\.254\.169\.254|file://|gopher://|dict://)</field>
+    <description>Purple Lab: Redirect or server-side URL fetch probe ($(request_uri)) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1090</id>
+    </mitre>
+    <group>attack,ssrf_indicator,open_redirect,</group>
+  </rule>
+
+  <!-- 11. NoSQL query operator syntax in URI or query string -->
+  <rule id="100115" level="10">
+    <if_sid>100101</if_sid>
+    <field name="request_uri" type="pcre2">(?i)(\$ne|\$gt|\$lt|\$regex|\$where|%24ne|%24gt|%24lt|%24regex|%24where)</field>
+    <description>Purple Lab: NoSQL operator syntax anomaly detected ($(request_uri)) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>attack,nosql_injection,</group>
+  </rule>
+
+  <!-- 12. Sensitive admin, password-reset, debug, or metrics endpoint access -->
+  <rule id="100116" level="7">
+    <if_sid>100101</if_sid>
+    <field name="http_path" type="pcre2">(?i)^/(metrics|api-docs|swagger|support/logs|encryptionkeys|rest/user/reset-password|rest/user/change-password|rest/admin/application-configuration)</field>
+    <description>Purple Lab: Sensitive operational/admin endpoint accessed ($(http_method) $(http_path) -> $(http_status)) from $(src_ip)</description>
+    <mitre>
+      <id>T1078</id>
+      <id>T1552</id>
+      <id>T1592</id>
+    </mitre>
+    <group>recon,sensitive_endpoint,privilege_monitor,</group>
+  </rule>
+
+  <!-- 13. Automated security scanner User-Agent fingerprint -->
+  <rule id="100117" level="7">
+    <if_sid>100101</if_sid>
+    <field name="user_agent" type="pcre2">(?i)(nuclei|ffuf|sqlmap|nikto|gobuster|feroxbuster|dalfox|httpx|arjun|wfuzz|dirsearch|zaproxy|artex|nexus-bounty)</field>
+    <description>Purple Lab: Automated security scanner User-Agent detected ($(user_agent)) on $(http_path) from $(src_ip)</description>
+    <mitre>
+      <id>T1595.002</id>
+    </mitre>
+    <group>recon,scanner_ua,</group>
+  </rule>
+
 </group>
