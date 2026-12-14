@@ -1,0 +1,125 @@
+<!-- Custom Wazuh Detection Rules for Purple Team SIEM Lab (OWASP Juice Shop Gateway) -->
+<group name="purple_lab,web,owasp_juice_shop,">
+
+  <!-- Base parent rule matching all JSON logs emitted by siem-gateway Nginx -->
+  <rule id="100101" level="0">
+    <decoded_as>json</decoded_as>
+    <field name="log_source">^siem_gateway_nginx$</field>
+    <description>Purple Lab Gateway HTTP request observed ($(http_method) $(http_path) -> $(http_status))</description>
+  </rule>
+
+  <!-- 1. Suspicious SQL query syntax in URI / query parameters -->
+  <rule id="100102" level="10">
+    <if_sid>100101</if_sid>
+    <field name="request_uri" type="pcre2">(?i)(%27|'|--|%20or%20|union%20select|\bor\s+1\s*=\s*1|sleep\(|benchmark\()</field>
+    <description>Purple Lab: Suspicious SQL syntax pattern detected in request URI ($(http_method) $(request_uri)) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>attack,sql_injection,</group>
+  </rule>
+
+  <!-- 2. Path traversal or sensitive configuration/backup file access -->
+  <rule id="100103" level="10">
+    <if_sid>100101</if_sid>
+    <field name="request_uri" type="pcre2">(?i)(\.\./|%2e%2e|%252e|\/etc\/passwd|\/ftp\/.*\.(bak|md|kdbx|xml)|\/encryptionkeys\/|package\.json\.bak)</field>
+    <description>Purple Lab: Path traversal or sensitive file access attempt ($(request_uri)) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1083</id>
+    </mitre>
+    <group>attack,path_traversal,sensitive_file,</group>
+  </rule>
+
+  <!-- 3. Suspicious client-side script injection pattern in URI / query -->
+  <rule id="100104" level="10">
+    <if_sid>100101</if_sid>
+    <field name="request_uri" type="pcre2">(?i)(%3cscript|\x3cscript|onerror%3d|onload%3d|javascript%3a|%3ciframe|\x3ciframe)</field>
+    <description>Purple Lab: Client-side script injection pattern detected ($(request_uri)) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1059.007</id>
+    </mitre>
+    <group>attack,xss,</group>
+  </rule>
+
+  <!-- 4a. Single failed authentication event on /rest/user/login -->
+  <rule id="100105" level="5">
+    <if_sid>100101</if_sid>
+    <field name="http_path">^/rest/user/login$</field>
+    <field name="http_status">^401$</field>
+    <description>Purple Lab: Failed login attempt on /rest/user/login from $(src_ip)</description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>authentication_failed,</group>
+  </rule>
+
+  <!-- 4b. Brute-force burst: 5+ failed logins within 60 seconds -->
+  <rule id="100106" level="10" frequency="5" timeframe="60">
+    <if_matched_sid>100105</if_matched_sid>
+    <same_field>src_ip</same_field>
+    <description>Purple Lab: Authentication brute-force burst (5+ HTTP 401 logins in 60s) from $(src_ip)</description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>authentication_failures,brute_force,</group>
+  </rule>
+
+  <!-- 5a. Access-control denial (401/403) on sensitive API / admin / basket routes -->
+  <rule id="100107" level="6">
+    <if_sid>100101</if_sid>
+    <field name="http_path" type="pcre2">(?i)^/(rest/admin|rest/basket|api/Users|api/SecurityAnswers|administration)</field>
+    <field name="http_status" type="pcre2">^(401|403)$</field>
+    <description>Purple Lab: Unauthorized access attempt ($(http_status)) on protected API $(http_path) from $(src_ip)</description>
+    <mitre>
+      <id>T1078</id>
+      <id>T1530</id>
+    </mitre>
+    <group>access_control,bola_idor,</group>
+  </rule>
+
+  <!-- 5b. Repeated BOLA/admin probing: 4+ protected API denials in 60 seconds -->
+  <rule id="100108" level="10" frequency="4" timeframe="60">
+    <if_matched_sid>100107</if_matched_sid>
+    <same_field>src_ip</same_field>
+    <description>Purple Lab: Repeated unauthorized API/object access probing (BOLA/IDOR indicator) from $(src_ip)</description>
+    <mitre>
+      <id>T1078</id>
+      <id>T1530</id>
+    </mitre>
+    <group>access_control,bola_idor,</group>
+  </rule>
+
+  <!-- 6a. Single HTTP 404 Not Found -->
+  <rule id="100109" level="3">
+    <if_sid>100101</if_sid>
+    <field name="http_status">^404$</field>
+    <description>Purple Lab: HTTP 404 on $(http_path) from $(src_ip)</description>
+    <group>web_404,</group>
+  </rule>
+
+  <!-- 6b. Automated reconnaissance / directory brute-force burst (12+ 404s in 30s) -->
+  <rule id="100110" level="8" frequency="12" timeframe="30">
+    <if_matched_sid>100109</if_matched_sid>
+    <same_field>src_ip</same_field>
+    <description>Purple Lab: Automated endpoint discovery / scanner burst (12+ HTTP 404s in 30s) from $(src_ip)</description>
+    <mitre>
+      <id>T1595.002</id>
+    </mitre>
+    <group>recon,web_scan,</group>
+  </rule>
+
+  <!-- 7. Server-side HTTP 500 error on REST/API route (potential input-handling fault) -->
+  <rule id="100111" level="9">
+    <if_sid>100101</if_sid>
+    <field name="http_path" type="pcre2">(?i)^/(rest|api)/</field>
+    <field name="http_status">^500$</field>
+    <description>Purple Lab: Server-side HTTP 500 exception on $(http_method) $(request_uri) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>application_error,anomaly,</group>
+  </rule>
+
+</group>

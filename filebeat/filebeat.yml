@@ -1,0 +1,50 @@
+filebeat.inputs:
+  - type: filestream
+    id: wazuh-alerts-stream
+    enabled: true
+    prospector.scanner.check_interval: 2s
+    paths:
+      - /wazuh-logs/alerts/alerts.json
+    parsers:
+      - ndjson:
+          keys_under_root: true
+          add_error_key: true
+          overwrite_keys: true
+    fields:
+      event_pipeline: wazuh-manager
+    fields_under_root: true
+
+  - type: filestream
+    id: gateway-http-stream
+    enabled: true
+    prospector.scanner.check_interval: 2s
+    paths:
+      - /gateway-logs/access.json
+    parsers:
+      - ndjson:
+          keys_under_root: true
+          add_error_key: true
+          overwrite_keys: true
+    fields:
+      event_pipeline: gateway-nginx
+    fields_under_root: true
+
+setup.ilm.enabled: false
+setup.template.enabled: false
+
+output.elasticsearch:
+  hosts: ["http://siem-elasticsearch:9200"]
+  indices:
+    - index: "wazuh-alerts-%{+yyyy.MM.dd}"
+      when.equals:
+        event_pipeline: "wazuh-manager"
+    - index: "gateway-http-%{+yyyy.MM.dd}"
+      when.equals:
+        event_pipeline: "gateway-nginx"
+
+monitoring.enabled: true
+monitoring.elasticsearch:
+  hosts: ["http://siem-elasticsearch:9200"]
+
+logging.level: warning
+logging.to_stderr: true

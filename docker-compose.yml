@@ -1,0 +1,130 @@
+services:
+  juice-shop:
+    image: bkimminich/juice-shop:latest
+    container_name: purple-juice-shop
+    restart: unless-stopped
+    networks:
+      - purple-net
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "/nodejs/bin/node", "-e", "fetch('http://127.0.0.1:3000/rest/admin/application-version').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  wazuh-manager:
+    build:
+      context: ./wazuh
+      dockerfile: Dockerfile
+    container_name: purple-wazuh-manager
+    hostname: wazuh-manager
+    restart: unless-stopped
+    networks:
+      - purple-net
+    volumes:
+      - wazuh_logs:/var/ossec/logs
+    mem_limit: 768m
+
+  siem-gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    container_name: purple-siem-gateway
+    hostname: juice-shop-gateway
+    restart: unless-stopped
+    depends_on:
+      - juice-shop
+      - wazuh-manager
+    ports:
+      - "8085:8085"
+    networks:
+      - purple-net
+    volumes:
+      - gateway_logs:/var/log/nginx
+    mem_limit: 384m
+
+  siem-elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    container_name: purple-elasticsearch
+    restart: unless-stopped
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - xpack.security.http.ssl.enabled=false
+      - xpack.security.transport.ssl.enabled=false
+      - xpack.monitoring.collection.enabled=true
+      - xpack.monitoring.collection.interval=10s
+      - xpack.monitoring.history.duration=7d
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g
+    ports:
+      - "9200:9200"
+    networks:
+      - purple-net
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    mem_limit: 1800m
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9200/_cluster/health | grep -Eq '\"status\":\"(green|yellow)\"'"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+
+  siem-filebeat:
+    image: docker.elastic.co/beats/filebeat:8.15.3
+    container_name: purple-filebeat
+    user: root
+    restart: unless-stopped
+    depends_on:
+      siem-elasticsearch:
+        condition: service_healthy
+      wazuh-manager:
+        condition: service_started
+    command: ["filebeat", "-e", "--strict.perms=false"]
+    networks:
+      - purple-net
+    volumes:
+      - ./filebeat/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - wazuh_logs:/wazuh-logs:ro
+      - gateway_logs:/gateway-logs:ro
+      - filebeat_data:/usr/share/filebeat/data
+    mem_limit: 256m
+
+  siem-kibana:
+    image: docker.elastic.co/kibana/kibana:8.15.3
+    container_name: purple-kibana
+    restart: unless-stopped
+    depends_on:
+      siem-elasticsearch:
+        condition: service_healthy
+    environment:
+      - ELASTICSEARCH_HOSTS=http://siem-elasticsearch:9200
+      - SERVER_NAME=purple-team-siem
+      - NODE_OPTIONS=--max-old-space-size=768
+      - TELEMETRY_ENABLED=false
+      - TELEMETRY_OPTIN=false
+      - MONITORING_KIBANA_COLLECTION_ENABLED=true
+      - MONITORING_UI_CONTAINER_ELASTICSEARCH_ENABLED=true
+      - XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY=purple-team-local-lab-enc-key-32ch
+      - XPACK_REPORTING_ENCRYPTIONKEY=purple-team-local-lab-rpt-key-32ch
+      - XPACK_SECURITY_ENCRYPTIONKEY=purple-team-local-lab-sec-key-32ch
+      - XPACK_ALERTING_ENABLED=true
+      - XPACK_ACTIONS_ENABLED=true
+    ports:
+      - "5601:5601"
+    networks:
+      - purple-net
+    mem_limit: 1152m
+
+networks:
+  purple-net:
+    driver: bridge
+
+volumes:
+  wazuh_logs:
+  gateway_logs:
+  es_data:
+  filebeat_data:
