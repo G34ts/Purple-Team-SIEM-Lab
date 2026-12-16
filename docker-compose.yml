@@ -12,6 +12,23 @@ services:
       timeout: 5s
       retries: 10
 
+  cyberrange:
+    build:
+      context: ./cyberrange
+      dockerfile: Dockerfile
+    container_name: purple-cyberrange
+    restart: unless-stopped
+    networks:
+      - purple-net
+    volumes:
+      - ../tests/lab-server.js:/nexus-tests/lab-server.js:ro
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8112/cyberrange-health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
   wazuh-manager:
     build:
       context: ./wazuh
@@ -34,9 +51,11 @@ services:
     restart: unless-stopped
     depends_on:
       - juice-shop
+      - cyberrange
       - wazuh-manager
     ports:
       - "8085:8085"
+      - "8086:8086"
     networks:
       - purple-net
     volumes:
@@ -49,9 +68,11 @@ services:
     restart: unless-stopped
     environment:
       - discovery.type=single-node
-      - xpack.security.enabled=false
+      - xpack.security.enabled=true
       - xpack.security.http.ssl.enabled=false
       - xpack.security.transport.ssl.enabled=false
+      - xpack.security.enrollment.enabled=false
+      - ELASTIC_PASSWORD=purplelab123
       - xpack.monitoring.collection.enabled=true
       - xpack.monitoring.collection.interval=10s
       - xpack.monitoring.history.duration=7d
@@ -68,7 +89,7 @@ services:
         soft: -1
         hard: -1
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9200/_cluster/health | grep -Eq '\"status\":\"(green|yellow)\"'"]
+      test: ["CMD-SHELL", "curl -fsS -u elastic:purplelab123 http://127.0.0.1:9200/_cluster/health | grep -Eq '\"status\":\"(green|yellow)\"'"]
       interval: 15s
       timeout: 5s
       retries: 20
@@ -102,6 +123,8 @@ services:
         condition: service_healthy
     environment:
       - ELASTICSEARCH_HOSTS=http://siem-elasticsearch:9200
+      - ELASTICSEARCH_USERNAME=kibana_system
+      - ELASTICSEARCH_PASSWORD=purplelab123
       - SERVER_NAME=purple-team-siem
       - NODE_OPTIONS=--max-old-space-size=768
       - TELEMETRY_ENABLED=false

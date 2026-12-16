@@ -10,6 +10,19 @@
 const GATEWAY = process.env.GATEWAY_URL || 'http://127.0.0.1:8085';
 const ES = process.env.ES_URL || 'http://127.0.0.1:9200';
 const KIBANA = process.env.KIBANA_URL || 'http://127.0.0.1:5601';
+const ELASTIC_USER = process.env.ELASTIC_USER || 'elastic';
+const ELASTIC_PASSWORD = process.env.ELASTIC_PASSWORD || 'purplelab123';
+const AUTH = 'Basic ' + Buffer.from(`${ELASTIC_USER}:${ELASTIC_PASSWORD}`).toString('base64');
+
+const _rawFetch = global.fetch;
+global.fetch = (url, opts = {}) => {
+  const u = String(url);
+  if (u.startsWith(ES) || u.startsWith(KIBANA)) {
+    const headers = Object.assign({ Authorization: AUTH }, opts.headers || {});
+    return _rawFetch(url, { ...opts, headers });
+  }
+  return _rawFetch(url, opts);
+};
 
 let passed = 0;
 let failed = 0;

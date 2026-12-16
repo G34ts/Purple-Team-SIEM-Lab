@@ -1,0 +1,27 @@
+<ossec_config>
+  <client>
+    <server>
+      <address>wazuh-manager</address>
+      <port>1514</port>
+      <protocol>tcp</protocol>
+    </server>
+    <enrollment>
+      <enabled>yes</enabled>
+      <manager_address>wazuh-manager</manager_address>
+      <port>1515</port>
+      <agent_name>${AGENT_NAME}</agent_name>
+    </enrollment>
+  </client>
+
+  <syscheck>
+    <disabled>no</disabled>
+    <frequency>300</frequency>
+    <directories realtime="yes" check_all="yes">/etc/nginx/nginx.conf</directories>
+  </syscheck>
+
+  <localfile>
+    <log_format>json</log_format>
+    <location>${ACCESS_LOG_PATH}</location>
+  </localfile>
+${EXTRA_LOCALFILE_BLOCK}
+</ossec_config>

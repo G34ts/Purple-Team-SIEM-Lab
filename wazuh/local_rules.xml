@@ -43,12 +43,12 @@
     <group>attack,xss,</group>
   </rule>
 
-  <!-- 4a. Single failed authentication event on /rest/user/login -->
+  <!-- 4a. Single failed authentication event on login routes -->
   <rule id="100105" level="5">
     <if_sid>100101</if_sid>
-    <field name="http_path">^/rest/user/login$</field>
+    <field name="http_path" type="pcre2">(?i)^/(rest/user/login|login|nosql/login)$</field>
     <field name="http_status">^401$</field>
-    <description>Purple Lab: Failed login attempt on /rest/user/login from $(src_ip)</description>
+    <description>Purple Lab: Failed login attempt on $(http_path) from $(src_ip)</description>
     <mitre>
       <id>T1110</id>
     </mitre>
@@ -66,10 +66,10 @@
     <group>authentication_failures,brute_force,</group>
   </rule>
 
-  <!-- 5a. Access-control denial (401/403) on sensitive API / admin / basket routes -->
+  <!-- 5a. Access-control denial (401/403) on sensitive API / admin / basket / report routes -->
   <rule id="100107" level="6">
     <if_sid>100101</if_sid>
-    <field name="http_path" type="pcre2">(?i)^/(rest/admin|rest/basket|api/Users|api/SecurityAnswers|administration)</field>
+    <field name="http_path" type="pcre2">(?i)^/(rest/admin|rest/basket|api/Users|api/SecurityAnswers|administration|admin|api/reports|api/profile|api/v[12]/admin|jwt/admin|jwt-rs/admin|private|dashboard)</field>
     <field name="http_status" type="pcre2">^(401|403)$</field>
     <description>Purple Lab: Unauthorized access attempt ($(http_status)) on protected API $(http_path) from $(src_ip)</description>
     <mitre>
@@ -91,37 +91,6 @@
     <group>access_control,bola_idor,</group>
   </rule>
 
-  <!-- 6a. Single HTTP 404 Not Found -->
-  <rule id="100109" level="3">
-    <if_sid>100101</if_sid>
-    <field name="http_status">^404$</field>
-    <description>Purple Lab: HTTP 404 on $(http_path) from $(src_ip)</description>
-    <group>web_404,</group>
-  </rule>
-
-  <!-- 6b. Automated reconnaissance / directory brute-force burst (12+ 404s in 30s) -->
-  <rule id="100110" level="8" frequency="12" timeframe="30">
-    <if_matched_sid>100109</if_matched_sid>
-    <same_field>src_ip</same_field>
-    <description>Purple Lab: Automated endpoint discovery / scanner burst (12+ HTTP 404s in 30s) from $(src_ip)</description>
-    <mitre>
-      <id>T1595.002</id>
-    </mitre>
-    <group>recon,web_scan,</group>
-  </rule>
-
-  <!-- 7. Server-side HTTP 500 error on REST/API route (potential input-handling fault) -->
-  <rule id="100111" level="9">
-    <if_sid>100101</if_sid>
-    <field name="http_path" type="pcre2">(?i)^/(rest|api)/</field>
-    <field name="http_status">^500$</field>
-    <description>Purple Lab: Server-side HTTP 500 exception on $(http_method) $(request_uri) from $(src_ip)</description>
-    <mitre>
-      <id>T1190</id>
-    </mitre>
-    <group>application_error,anomaly,</group>
-  </rule>
-
   <!-- 8. Server-side template, command, or prototype-pollution syntax anomaly -->
   <rule id="100112" level="10">
     <if_sid>100101</if_sid>
@@ -138,7 +107,7 @@
   <rule id="100113" level="8">
     <if_sid>100101</if_sid>
     <field name="http_method">^POST$</field>
-    <field name="http_path" type="pcre2">(?i)^/(file-upload|profile/image/file|b2b/v2/orders|api/Complaints)</field>
+    <field name="http_path" type="pcre2">(?i)^/(file-upload|profile/image/file|b2b/v2/orders|api/Complaints|upload|xxe|deser)</field>
     <description>Purple Lab: Monitored upload or parser submission on $(http_path) (HTTP $(http_status)) from $(src_ip)</description>
     <mitre>
       <id>T1190</id>
@@ -150,7 +119,7 @@
   <!-- 10. Open-redirect or SSRF target-URL parameter telemetry -->
   <rule id="100114" level="9">
     <if_sid>100101</if_sid>
-    <field name="request_uri" type="pcre2">(?i)(^/redirect\?to=|^/profile/image/url|169\.254\.169\.254|file://|gopher://|dict://)</field>
+    <field name="request_uri" type="pcre2">(?i)(^/redirect\?|^/profile/image/url|^/ssrf|^/metadata/instance|169\.254\.169\.254|https?(://|%3a%2f%2f)(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\])|file://|gopher://|dict://)</field>
     <description>Purple Lab: Redirect or server-side URL fetch probe ($(request_uri)) from $(src_ip)</description>
     <mitre>
       <id>T1190</id>
@@ -183,15 +152,438 @@
     <group>recon,sensitive_endpoint,privilege_monitor,</group>
   </rule>
 
-  <!-- 13. Automated security scanner User-Agent fingerprint -->
+  <!-- 14. Proxy/Access-Control Header Override & WAF Normalization Probe (403-bypass, waf-bypass-ladder, unicode-normalization) -->
+  <rule id="100118" level="10">
+    <if_sid>100101</if_sid>
+    <field name="x_original_url" type="pcre2">.+</field>
+    <description>Purple Lab: Access-control bypass header X-Original-URL ($(x_original_url)) on $(http_path) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1078</id>
+    </mitre>
+    <group>attack,access_control,bypass_403,</group>
+  </rule>
+
+  <rule id="100119" level="10">
+    <if_sid>100101</if_sid>
+    <field name="x_rewrite_url" type="pcre2">.+</field>
+    <description>Purple Lab: Access-control bypass header X-Rewrite-URL ($(x_rewrite_url)) on $(http_path) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1078</id>
+    </mitre>
+    <group>attack,access_control,bypass_403,</group>
+  </rule>
+
+  <rule id="100120" level="9">
+    <if_sid>100101</if_sid>
+    <field name="x_custom_ip_auth" type="pcre2">.+</field>
+    <description>Purple Lab: Access-control IP spoofing header X-Custom-IP-Authorization ($(x_custom_ip_auth)) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>attack,access_control,bypass_403,</group>
+  </rule>
+
+  <rule id="100121" level="11">
+    <if_sid>100101</if_sid>
+    <field name="x_middleware_subrequest" type="pcre2">.+</field>
+    <description>Purple Lab: Next.js middleware bypass header x-middleware-subrequest ($(x_middleware_subrequest)) on $(http_path) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1078</id>
+    </mitre>
+    <group>attack,access_control,nextjs_bypass,cve_2025_29927,</group>
+  </rule>
+
+  <!-- 15. JWT Header Tampering / alg:none / kid / Algorithm Confusion -->
+  <rule id="100122" level="11">
+    <if_sid>100101</if_sid>
+    <field name="jwt_probe" type="pcre2">^(jwt_alg_none|jwt_header_tamper)$</field>
+    <description>Purple Lab: Suspicious JWT header anomaly ($(jwt_probe)) on $(http_path) from $(src_ip)</description>
+    <mitre>
+      <id>T1550.001</id>
+      <id>T1078</id>
+    </mitre>
+    <group>attack,authentication,jwt_tamper,</group>
+  </rule>
+
+  <!-- 16. GraphQL Introspection, BOLA Aliases & Field Suggestion Probing -->
+  <rule id="100123" level="9">
+    <if_sid>100101</if_sid>
+    <field name="http_path" type="pcre2">(?i)/graphql</field>
+    <field name="req_body" type="pcre2">(?i)(__schema|__type|IntrospectionQuery|did you mean|NexusIntrospection|\w+:\s*\w+\s*\(\s*id\s*:)</field>
+    <description>Purple Lab: GraphQL introspection or aliased object query on $(http_path) from $(src_ip)</description>
+    <mitre>
+      <id>T1595.002</id>
+      <id>T1530</id>
+    </mitre>
+    <group>attack,api,graphql,</group>
+  </rule>
+
+  <!-- 17. XML External Entity (XXE) & DTD Declaration in Request Body -->
+  <rule id="100124" level="11">
+    <if_sid>100101</if_sid>
+    <field name="req_body" type="pcre2">(?i)(&lt;!DOCTYPE|&lt;!ENTITY|SYSTEM\s+"|PUBLIC\s+")</field>
+    <description>Purple Lab: XML DTD / External Entity (XXE) declaration detected in request body on $(http_path) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1005</id>
+    </mitre>
+    <group>attack,injection,xxe,</group>
+  </rule>
+
+  <!-- 18. JNDI Lookup & Unsafe Deserialization Signatures (incl. double-encoded variants) -->
+  <rule id="100125" level="11">
+    <if_sid>100101</if_sid>
+    <field name="request_uri" type="pcre2">(?i)(\$\{jndi:|%24%7bjndi:|%2524%257bjndi|jndi(%3a|%253a|:)(ldap|rmi|dns|iiop)|rO0AB|aced0005|O:[0-9]+:"|__reduce__)</field>
+    <description>Purple Lab: JNDI lookup or serialized object marker in URI ($(request_uri)) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1059</id>
+    </mitre>
+    <group>attack,injection,jndi,deserialization,</group>
+  </rule>
+
+  <rule id="100126" level="11">
+    <if_sid>100101</if_sid>
+    <field name="req_body" type="pcre2">(?i)(\$\{jndi:|rO0AB|aced0005|O:[0-9]+:"|__reduce__|!!python/object)</field>
+    <description>Purple Lab: JNDI lookup or serialized object marker in request body on $(http_path) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1059</id>
+    </mitre>
+    <group>attack,injection,jndi,deserialization,</group>
+  </rule>
+
+  <!-- 19. CRLF / HTTP Response Splitting Probe -->
+  <rule id="100127" level="9">
+    <if_sid>100101</if_sid>
+    <field name="request_uri" type="pcre2">(?i)(%0d%0a|%0d|%0a|%e5%98%8a|%e5%98%8d)</field>
+    <description>Purple Lab: CRLF / header injection sequence detected in URI ($(request_uri)) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>attack,injection,crlf,</group>
+  </rule>
+
+  <!-- 20. Host Header Injection, Reset Poisoning & Unkeyed Cache Poisoning -->
+  <rule id="100128" level="9">
+    <if_sid>100101</if_sid>
+    <field name="x_forwarded_host" type="pcre2">.+</field>
+    <description>Purple Lab: Unkeyed forwarding host header X-Forwarded-Host/X-Host ($(x_forwarded_host)) on $(http_path) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1557</id>
+    </mitre>
+    <group>attack,host_header,cache_poisoning,</group>
+  </rule>
+
+  <rule id="100129" level="9">
+    <if_sid>100101</if_sid>
+    <field name="req_host" type="pcre2" negate="yes">^(127\.0\.0\.1|localhost)(:[0-9]+)?$</field>
+    <description>Purple Lab: Non-local Host header anomaly ($(req_host)) on $(http_path) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1557</id>
+    </mitre>
+    <group>attack,host_header,reset_poisoning,</group>
+  </rule>
+
+  <!-- 21. Web Cache Deception Probe (dynamic API/account route with static suffix) -->
+  <rule id="100130" level="8">
+    <if_sid>100101</if_sid>
+    <field name="http_path" type="pcre2">(?i)^/(rest|api|account|profile|user|basket)/.*\.(css|js|png|jpg|ico|svg|woff2?)$</field>
+    <description>Purple Lab: Potential Web Cache Deception path suffix ($(http_path)) from $(src_ip)</description>
+    <mitre>
+      <id>T1530</id>
+    </mitre>
+    <group>attack,cache_deception,</group>
+  </rule>
+
+  <!-- 22. CORS Origin Spoofing Probe -->
+  <rule id="100131" level="8">
+    <if_sid>100101</if_sid>
+    <field name="origin" type="pcre2">^(null|https?://(?!127\.0\.0\.1|localhost).+)</field>
+    <description>Purple Lab: Untrusted or null Origin header ($(origin)) CORS probe on $(http_path) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1530</id>
+    </mitre>
+    <group>attack,cors_probe,</group>
+  </rule>
+
+  <!-- 23. HTTP Method Tampering, Verb Enumeration & API Version Drift -->
+  <rule id="100132" level="8">
+    <if_sid>100101</if_sid>
+    <field name="x_method_override" type="pcre2">.+</field>
+    <description>Purple Lab: HTTP method override header ($(x_method_override)) on $(http_method) $(http_path) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1078</id>
+    </mitre>
+    <group>attack,method_tamper,bfla,</group>
+  </rule>
+
+  <rule id="100133" level="8">
+    <if_sid>100101</if_sid>
+    <field name="http_method" type="pcre2">^(TRACE|TRACK|CONNECT|PROPFIND|MKCOL|COPY|MOVE|LOCK|UNLOCK|DEBUG)$</field>
+    <description>Purple Lab: Non-standard HTTP verb ($(http_method)) probed on $(http_path) from $(src_ip)</description>
+    <mitre>
+      <id>T1595.002</id>
+    </mitre>
+    <group>recon,method_tamper,</group>
+  </rule>
+
+  <!-- 24. HTTP Request Smuggling Transfer-Encoding Anomaly -->
+  <rule id="100134" level="11">
+    <if_sid>100101</if_sid>
+    <field name="transfer_encoding" type="pcre2">(?i)chunked</field>
+    <description>Purple Lab: Chunked Transfer-Encoding request observed on $(http_method) $(http_path) (smuggling monitor) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>attack,request_smuggling,</group>
+  </rule>
+
+  <!-- 25. Request Body Injection (SQLi, NoSQLi, SSTI, Prototype Pollution, XSS/SVG) -->
+  <rule id="100135" level="10">
+    <if_sid>100101</if_sid>
+    <field name="req_body" type="pcre2">(?i)(\$ne|\$gt|\$lt|\$regex|\$where|__proto__|constructor\.prototype|\{\{.*\}\}|&lt;script|&lt;svg[^>]*onload|onerror\s*=|\bor\s+1\s*=\s*1|union\s+select|169\.254\.169\.254)</field>
+    <description>Purple Lab: Injection or SSRF syntax anomaly detected in request body on $(http_method) $(http_path) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1059</id>
+    </mitre>
+    <group>attack,injection,body_payload,</group>
+  </rule>
+
+  <!-- 26. Mass Assignment & Business Logic Manipulation (role/isAdmin/negative quantity/price tampering) -->
+  <rule id="100136" level="9">
+    <if_sid>100101</if_sid>
+    <field name="req_body" type="pcre2">(?i)("(role|isAdmin|is_admin|admin|privilege|permissions)"\s*:\s*("admin"|true|1)|"(quantity|qty|price|amount|total|discount)"\s*:\s*-[0-9]|"(price|amount|total)"\s*:\s*0(\.0+)?[,}])</field>
+    <description>Purple Lab: Mass assignment or business-logic tampering indicator in request body on $(http_method) $(http_path) from $(src_ip)</description>
+    <mitre>
+      <id>T1078</id>
+      <id>T1565</id>
+    </mitre>
+    <group>attack,mass_assignment,business_logic,</group>
+  </rule>
+
+  <!-- 27. Exposed Secrets, Repo Metadata, Source Maps & Debug Endpoints -->
+  <rule id="100137" level="9">
+    <if_sid>100101</if_sid>
+    <field name="http_path" type="pcre2">(?i)(/\.env|/\.git/|/\.svn/|/\.ds_store|/\.aws/|/docker-compose\.yml|/actuator|/phpinfo|/server-status|/debug/|/graphql/console|\.js\.map$|/swagger\.json|/openapi\.json)</field>
+    <description>Purple Lab: Exposed secret, source-map, repository metadata, or debug route probed ($(http_path) -> $(http_status)) from $(src_ip)</description>
+    <mitre>
+      <id>T1552</id>
+      <id>T1592</id>
+    </mitre>
+    <group>recon,exposed_files,sensitive_endpoint,</group>
+  </rule>
+
+  <!-- 28. OAuth Redirect URI / State Parameter & Parameter Pollution / Null-Byte Probes -->
+  <rule id="100138" level="9">
+    <if_sid>100101</if_sid>
+    <field name="request_uri" type="pcre2">(?i)(redirect_uri=.*(@|%40|//|evil)|/oauth/authorize|%00|%2500|\.\.;/|;%2f)</field>
+    <description>Purple Lab: OAuth redirect, null-byte, or path-normalization probe ($(request_uri)) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1528</id>
+    </mitre>
+    <group>attack,oauth_probe,normalization_bypass,</group>
+  </rule>
+
+  <!-- 30. Repeated WAF/Header Normalization & Parameter Pollution (Duplicate Query Keys) -->
+  <rule id="100141" level="8">
+    <if_sid>100101</if_sid>
+    <field name="http_query" type="pcre2">(?i)([a-z0-9_]+)=[^&amp;]+&amp;.*\1=</field>
+    <description>Purple Lab: Duplicate query parameter (HTTP Parameter Pollution indicator) on $(http_path) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>attack,hpp_probe,</group>
+  </rule>
+
+  <!-- 30b. Deprecated API Version Drift or Duplicate JSON Key Differential -->
+  <rule id="100142" level="8">
+    <if_sid>100101</if_sid>
+    <field name="req_body" type="pcre2">"([a-zA-Z0-9_]+)"\s*:[^}]*"\1"\s*:</field>
+    <description>Purple Lab: Duplicate JSON key parser-differential probe on $(http_path) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>attack,json_duplicate_key,</group>
+  </rule>
+
+  <rule id="100143" level="7">
+    <if_sid>100101</if_sid>
+    <field name="http_path" type="pcre2">(?i)^/(api/)?v(0|1|1\.0|beta|alpha|internal)/</field>
+    <description>Purple Lab: Legacy or internal API version drift route probed ($(http_method) $(http_path) -> $(http_status)) from $(src_ip)</description>
+    <mitre>
+      <id>T1595.002</id>
+      <id>T1078</id>
+    </mitre>
+    <group>recon,api_version_drift,</group>
+  </rule>
+
+  <!-- 30c. Expression / Template Injection Syntax Inside Content-Type Header -->
+  <rule id="100144" level="11">
+    <if_sid>100101</if_sid>
+    <field name="content_type" type="pcre2">(?i)(%\{|#\{|\$\{|ognl|xwork2|ActionContext)</field>
+    <description>Purple Lab: Expression or template syntax anomaly inside Content-Type header on $(http_path) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1059</id>
+    </mitre>
+    <group>attack,injection,content_type_expr,</group>
+  </rule>
+
+  <!-- 30d. Binary / RPC Serialization Content-Type Probing (Hessian, GWT-RPC, Java Octet-Stream) -->
+  <rule id="100145" level="9">
+    <if_sid>100101</if_sid>
+    <field name="content_type" type="pcre2">(?i)(x-application/hessian|text/x-gwt-rpc|x-java-serialized-object|application/octet-stream)</field>
+    <description>Purple Lab: Binary or RPC deserialization Content-Type ($(content_type)) probed on $(http_path) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>attack,deserialization,rpc_probe,</group>
+  </rule>
+
+  <!-- 30e. Legacy Framework & Known-CVE Endpoint Sweep (Struts, JMX, WP, CGI, BeanShell, JSP/PHP/Lua) -->
+  <rule id="100146" level="8">
+    <if_sid>100101</if_sid>
+    <field name="http_path" type="pcre2">(?i)(wp-admin|wp-login|jmx-console|web-console|cgi-bin|bsh\.servlet|\.action$|tiki-login|ajaxPortal\.lua|varkind/custom\.jsp|cs/Satellite|fuel/login|webadm|debugging_center|/index\.php$)</field>
+    <description>Purple Lab: Known-CVE / legacy framework endpoint sweep ($(http_method) $(http_path) -> $(http_status)) from $(src_ip)</description>
+    <mitre>
+      <id>T1595.002</id>
+      <id>T1190</id>
+    </mitre>
+    <group>recon,cve_sweep,web_scan,</group>
+  </rule>
+
+  <!-- 30f. Unexpected HTTP Basic Authentication Probing on JWT Application -->
+  <rule id="100147" level="7">
+    <if_sid>100101</if_sid>
+    <field name="jwt_probe">^basic$</field>
+    <description>Purple Lab: Unexpected HTTP Basic Authorization header probed on $(http_path) from $(src_ip)</description>
+    <mitre>
+      <id>T1110</id>
+      <id>T1078</id>
+    </mitre>
+    <group>recon,authentication,basic_auth_probe,</group>
+  </rule>
+
+  <!-- 30g. XML / SOAP Content-Type Probing on REST API -->
+  <rule id="100148" level="7">
+    <if_sid>100101</if_sid>
+    <field name="content_type" type="pcre2">(?i)^(text|application)/xml</field>
+    <description>Purple Lab: XML / SOAP Content-Type ($(content_type)) probed on $(http_method) $(http_path) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>recon,xml_probe,</group>
+  </rule>
+
+  <!-- 31. Server-side HTTP 500 error on REST/API route (evaluated after specific payload signatures) -->
+  <rule id="100111" level="9">
+    <if_sid>100101</if_sid>
+    <field name="http_path" type="pcre2">(?i)^/(rest|api)/</field>
+    <field name="http_status">^500$</field>
+    <description>Purple Lab: Server-side HTTP 500 exception on $(http_method) $(request_uri) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+    <group>application_error,anomaly,</group>
+  </rule>
+
+  <!-- 32. Automated security scanner User-Agent fingerprint (evaluated after specific payload signatures) -->
   <rule id="100117" level="7">
     <if_sid>100101</if_sid>
-    <field name="user_agent" type="pcre2">(?i)(nuclei|ffuf|sqlmap|nikto|gobuster|feroxbuster|dalfox|httpx|arjun|wfuzz|dirsearch|zaproxy|artex|nexus-bounty)</field>
+    <field name="user_agent" type="pcre2">(?i)(nuclei|ffuf|sqlmap|nikto|gobuster|feroxbuster|dalfox|httpx|arjun|wfuzz|dirsearch|zaproxy|artex|nexus-bounty|bbot|playwright)</field>
     <description>Purple Lab: Automated security scanner User-Agent detected ($(user_agent)) on $(http_path) from $(src_ip)</description>
     <mitre>
       <id>T1595.002</id>
     </mitre>
     <group>recon,scanner_ua,</group>
+  </rule>
+
+  <!-- 33a. Single HTTP 404 Not Found (evaluated after specific route/payload signatures) -->
+  <rule id="100109" level="3">
+    <if_sid>100101</if_sid>
+    <field name="http_status">^404$</field>
+    <description>Purple Lab: HTTP 404 on $(http_path) from $(src_ip)</description>
+    <group>web_404,</group>
+  </rule>
+
+  <!-- 33b. Automated reconnaissance / directory brute-force burst (12+ 404s in 30s) -->
+  <rule id="100110" level="8" frequency="12" timeframe="30">
+    <if_matched_sid>100109</if_matched_sid>
+    <same_field>src_ip</same_field>
+    <description>Purple Lab: Automated endpoint discovery / scanner burst (12+ HTTP 404s in 30s) from $(src_ip)</description>
+    <mitre>
+      <id>T1595.002</id>
+    </mitre>
+    <group>recon,web_scan,</group>
+  </rule>
+
+  <!-- 34a. State-Changing Write Request Tracker (for Race Condition Burst Detection) -->
+  <rule id="100139" level="2">
+    <if_sid>100101</if_sid>
+    <field name="http_method" type="pcre2">^(POST|PUT|PATCH|DELETE)$</field>
+    <field name="http_path" type="pcre2">(?i)^/(rest|api|b2b|redeem|checkout|upload)</field>
+    <description>Purple Lab: API state-changing request ($(http_method) $(http_path)) from $(src_ip)</description>
+    <group>api_write,</group>
+  </rule>
+
+  <!-- 34b. High-Concurrency Race Condition / Single-Packet Attack Burst (10+ API writes in 5s) -->
+  <rule id="100140" level="10" frequency="10" timeframe="5">
+    <if_matched_sid>100139</if_matched_sid>
+    <same_field>src_ip</same_field>
+    <description>Purple Lab: High-concurrency API write burst / potential race-condition probe (10+ writes in 5s) from $(src_ip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1499</id>
+    </mitre>
+    <group>attack,race_condition,business_logic,</group>
+  </rule>
+
+  <!-- 35a. Malformed HTTP 400 Request Tracker -->
+  <rule id="100149" level="3">
+    <if_sid>100101</if_sid>
+    <field name="http_status">^400$</field>
+    <description>Purple Lab: Malformed HTTP 400 request on $(http_path) from $(src_ip)</description>
+    <group>protocol_anomaly,</group>
+  </rule>
+
+  <!-- 35b. Malformed HTTP 400 Fuzzing Burst (8+ HTTP 400s in 30s) -->
+  <rule id="100150" level="8" frequency="8" timeframe="30">
+    <if_matched_sid>100149</if_matched_sid>
+    <same_field>src_ip</same_field>
+    <description>Purple Lab: Malformed HTTP 400 protocol fuzzing burst (8+ HTTP 400s in 30s) from $(src_ip)</description>
+    <mitre>
+      <id>T1595.002</id>
+    </mitre>
+    <group>recon,protocol_anomaly,web_scan,</group>
+  </rule>
+
+  <!-- 36a. Upstream Saturation / Client Disconnect Tracker (HTTP 499 / 502) -->
+  <rule id="100151" level="2">
+    <if_sid>100101</if_sid>
+    <field name="http_status" type="pcre2">^(499|502|503|504)$</field>
+    <description>Purple Lab: Upstream timeout or gateway saturation ($(http_status)) on $(http_path) from $(src_ip)</description>
+    <group>availability_anomaly,</group>
+  </rule>
+
+  <!-- 36b. Scanner-Induced Service Degradation / Timeout Surge (15+ HTTP 499/502/503/504 in 30s) -->
+  <rule id="100152" level="9" frequency="15" timeframe="30">
+    <if_matched_sid>100151</if_matched_sid>
+    <same_field>src_ip</same_field>
+    <description>Purple Lab: High-rate scanner surge causing upstream 499/502 saturation (15+ in 30s) from $(src_ip)</description>
+    <mitre>
+      <id>T1499</id>
+    </mitre>
+    <group>availability_anomaly,scanner_surge,</group>
   </rule>
 
 </group>

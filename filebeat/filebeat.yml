@@ -34,6 +34,8 @@ setup.template.enabled: false
 
 output.elasticsearch:
   hosts: ["http://siem-elasticsearch:9200"]
+  username: "elastic"
+  password: "purplelab123"
   indices:
     - index: "wazuh-alerts-%{+yyyy.MM.dd}"
       when.equals:
@@ -45,6 +47,8 @@ output.elasticsearch:
 monitoring.enabled: true
 monitoring.elasticsearch:
   hosts: ["http://siem-elasticsearch:9200"]
+  username: "elastic"
+  password: "purplelab123"
 
 logging.level: warning
 logging.to_stderr: true
